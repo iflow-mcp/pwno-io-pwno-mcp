@@ -44,7 +44,8 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-if __name__ == "__main__":
+def main():
+    """Entry point for the iflow-mcp-pwno-io-pwno-mcp command."""
     cli_args = _parse_args()
     if cli_args.stdio:
         run_stdio()
@@ -56,3 +57,7 @@ if __name__ == "__main__":
             attach_port=cli_args.attach_port,
             streamable_http_path=cli_args.streamable_http_path,
         )
+
+
+if __name__ == "__main__":
+    main()

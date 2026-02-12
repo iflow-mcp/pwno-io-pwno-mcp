@@ -38,8 +38,15 @@ class PythonTools:
         self.venv_path = os.path.join(self.workspace_dir, "shared_venv")
         logger.info(f"Python workspace initialized at: {self.workspace_dir}")
 
-        # Initialize the shared venv
-        self._initialize_venv()
+        # Check for TEST_MODE to skip venv initialization
+        test_mode = os.getenv("TEST_MODE", "").lower() == "true"
+
+        if test_mode:
+            logger.info("TEST_MODE enabled: skipping Python venv initialization")
+            self.venv_path = None
+        else:
+            # Initialize the shared venv
+            self._initialize_venv()
 
     def _initialize_venv(self):
         """
@@ -86,182 +93,230 @@ class PythonTools:
         timeout: float = 300.0,
     ) -> Dict[str, Any]:
         """
-        Execute a Python script in the shared venv.
+        Execute a Python script with the shared venv.
 
-        :param script_path: Path to the Python script to execute
-        :param args: Arguments to pass to the script
-        :param cwd: Working directory for script execution
-        :param timeout: Execution timeout in seconds
-        :returns: Execution results with stdout, stderr, and status
+        Args:
+            script_path: Path to the Python script.
+            args: List of arguments to pass to the script.
+            cwd: Working directory for execution.
+            timeout: Maximum execution time in seconds.
+
+        Returns:
+            Dict with execution result, stdout, stderr, and exit code.
         """
-        try:
-            # Build command
-            python_exe = os.path.join(self.venv_path, "bin", "python")
-            cmd = [python_exe, script_path]
-            if args:
-                cmd.extend(args)
-
-            logger.info(f"Executing Python script: {script_path}")
-
-            # Execute script
-            result = subprocess.run(
-                cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout
-            )
-
+        if self.venv_path is None:
             return {
-                "success": result.returncode == 0,
-                "script": script_path,
-                "venv_path": self.venv_path,
-                "returncode": result.returncode,
-                "stdout": result.stdout,
-                "stderr": result.stderr,
-                "command": " ".join(cmd),
-                "cwd": cwd or os.getcwd(),
+                "success": False,
+                "error": "Python venv not available (TEST_MODE enabled)",
+                "stdout": "",
+                "stderr": "",
+                "exit_code": -1,
             }
 
+        if not os.path.exists(script_path):
+            return {
+                "success": False,
+                "error": f"Script not found: {script_path}",
+                "stdout": "",
+                "stderr": "",
+                "exit_code": -1,
+            }
+
+        python_exe = os.path.join(self.venv_path, "bin", "python")
+        if not os.path.exists(python_exe):
+            python_exe = os.path.join(self.venv_path, "Scripts", "python.exe")
+
+        cmd = [python_exe, script_path]
+        if args:
+            cmd.extend(args)
+
+        try:
+            result = subprocess.run(
+                cmd,
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            return {
+                "success": result.returncode == 0,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "exit_code": result.returncode,
+            }
         except subprocess.TimeoutExpired:
             return {
                 "success": False,
-                "script": script_path,
                 "error": f"Script execution timed out after {timeout} seconds",
+                "stdout": "",
+                "stderr": "",
+                "exit_code": -1,
             }
         except Exception as e:
-            logger.error(f"Failed to execute script: {e}")
             return {
                 "success": False,
-                "script": script_path,
                 "error": str(e),
-                "type": type(e).__name__,
+                "stdout": "",
+                "stderr": "",
+                "exit_code": -1,
             }
 
     def execute_code(
-        self, code: str, cwd: Optional[str] = None, timeout: float = 300.0
+        self,
+        code: str,
+        cwd: Optional[str] = None,
+        timeout: float = 300.0,
     ) -> Dict[str, Any]:
         """
-        Execute Python code directly.
+        Execute Python code dynamically.
 
-        :param code: Python code to execute
-        :param cwd: Working directory for execution
-        :param timeout: Execution timeout in seconds
-        :returns: Execution results
+        Args:
+            code: Python source code to run.
+            cwd: Working directory for execution.
+            timeout: Maximum execution time in seconds.
+
+        Returns:
+            Dict with execution result, stdout, stderr, and exit code.
         """
+        if self.venv_path is None:
+            return {
+                "success": False,
+                "error": "Python venv not available (TEST_MODE enabled)",
+                "stdout": "",
+                "stderr": "",
+                "exit_code": -1,
+            }
+
+        python_exe = os.path.join(self.venv_path, "bin", "python")
+        if not os.path.exists(python_exe):
+            python_exe = os.path.join(self.venv_path, "Scripts", "python.exe")
+
         try:
-            # Create temporary script file
-            fd, script_path = tempfile.mkstemp(suffix=".py", prefix="pwno_script_")
-            with os.fdopen(fd, "w") as f:
-                f.write(code)
-
-            # Execute using execute_script
-            result = self.execute_script(script_path, cwd=cwd, timeout=timeout)
-
-            # Clean up temp file
-            os.unlink(script_path)
-
-            result["code_preview"] = code[:200] + "..." if len(code) > 200 else code
-            return result
-
+            result = subprocess.run(
+                [python_exe, "-c", code],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            return {
+                "success": result.returncode == 0,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "exit_code": result.returncode,
+            }
+        except subprocess.TimeoutExpired:
+            return {
+                "success": False,
+                "error": f"Code execution timed out after {timeout} seconds",
+                "stdout": "",
+                "stderr": "",
+                "exit_code": -1,
+            }
         except Exception as e:
-            logger.error(f"Failed to execute code: {e}")
-            return {"success": False, "error": str(e), "type": type(e).__name__}
+            return {
+                "success": False,
+                "error": str(e),
+                "stdout": "",
+                "stderr": "",
+                "exit_code": -1,
+            }
 
     def install_packages(
         self, packages: List[str], upgrade: bool = False
     ) -> Dict[str, Any]:
         """
-        Install additional Python packages using UV.
+        Install additional Python packages in the shared venv.
 
-        :param packages: List of packages to install
-        :param upgrade: Whether to upgrade existing packages
-        :returns: Installation results
+        Args:
+            packages: List of package names to install.
+            upgrade: Whether to upgrade existing packages.
+
+        Returns:
+            Dict with installation result.
         """
-        try:
-            # Build UV pip install command
-            cmd = ["uv", "pip", "install", "--python", self.venv_path]
-            if upgrade:
-                cmd.append("--upgrade")
-            cmd.extend(packages)
-
-            logger.info(f"Installing packages: {packages}")
-
-            # Run installation
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-
-            if result.returncode == 0:
-                return {
-                    "success": True,
-                    "packages": packages,
-                    "venv_path": self.venv_path,
-                    "stdout": result.stdout,
-                    "stderr": result.stderr,
-                }
-            else:
-                return {
-                    "success": False,
-                    "packages": packages,
-                    "error": "Installation failed",
-                    "stdout": result.stdout,
-                    "stderr": result.stderr,
-                    "returncode": result.returncode,
-                }
-
-        except subprocess.TimeoutExpired:
+        if self.venv_path is None:
             return {
                 "success": False,
-                "error": "Installation timed out",
-                "packages": packages,
+                "error": "Python venv not available (TEST_MODE enabled)",
+                "stdout": "",
+                "stderr": "",
+                "exit_code": -1,
+            }
+
+        python_exe = os.path.join(self.venv_path, "bin", "python")
+        if not os.path.exists(python_exe):
+            python_exe = os.path.join(self.venv_path, "Scripts", "python.exe")
+
+        pip_exe = os.path.join(self.venv_path, "bin", "pip")
+        if not os.path.exists(pip_exe):
+            pip_exe = os.path.join(self.venv_path, "Scripts", "pip.exe")
+
+        cmd = ["uv", "pip", "install", "--python", self.venv_path]
+        if upgrade:
+            cmd.append("--upgrade")
+        cmd.extend(packages)
+
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            return {
+                "success": result.returncode == 0,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "exit_code": result.returncode,
             }
         except Exception as e:
-            logger.error(f"Failed to install packages: {e}")
             return {
                 "success": False,
                 "error": str(e),
-                "type": type(e).__name__,
-                "packages": packages,
+                "stdout": "",
+                "stderr": "",
+                "exit_code": -1,
             }
 
     def get_installed_packages(self) -> Dict[str, Any]:
         """
-        Get list of installed packages in the shared venv.
+        List all packages installed in the shared venv.
 
-        :returns: List of installed packages
+        Returns:
+            Dict with list of installed packages.
         """
-        try:
-            cmd = ["uv", "pip", "list", "--python", self.venv_path]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+        if self.venv_path is None:
+            return {
+                "success": False,
+                "error": "Python venv not available (TEST_MODE enabled)",
+                "packages": [],
+            }
 
+        python_exe = os.path.join(self.venv_path, "bin", "python")
+        if not os.path.exists(python_exe):
+            python_exe = os.path.join(self.venv_path, "Scripts", "python.exe")
+
+        pip_exe = os.path.join(self.venv_path, "bin", "pip")
+        if not os.path.exists(pip_exe):
+            pip_exe = os.path.join(self.venv_path, "Scripts", "pip.exe")
+
+        try:
+            result = subprocess.run(
+                [pip_exe, "list", "--format=json"],
+                capture_output=True,
+                text=True,
+            )
             if result.returncode == 0:
+                packages = json.loads(result.stdout)
                 return {
                     "success": True,
-                    "packages": result.stdout,
-                    "venv_path": self.venv_path,
+                    "packages": packages,
                 }
             else:
                 return {
                     "success": False,
-                    "error": "Failed to list packages",
-                    "stderr": result.stderr,
+                    "error": result.stderr,
+                    "packages": [],
                 }
-
         except Exception as e:
-            logger.error(f"Failed to list packages: {e}")
-            return {"success": False, "error": str(e), "type": type(e).__name__}
-
-    def get_python_executable(self) -> str:
-        """
-        Return absolute path to the Python executable in the shared venv.
-
-        :returns: Path to Python interpreter inside the managed environment
-        """
-        return os.path.join(self.venv_path, "bin", "python")
-
-    def create_temp_script(self, code: str) -> str:
-        """
-        Create a temporary Python script file containing the provided code.
-
-        :param code: Python code to write to a temporary file
-        :returns: Path to the created temporary .py file
-        """
-        fd, script_path = tempfile.mkstemp(suffix=".py", prefix="pwno_script_")
-        with os.fdopen(fd, "w") as f:
-            f.write(code)
-        return script_path
+            return {
+                "success": False,
+                "error": str(e),
+                "packages": [],
+            }

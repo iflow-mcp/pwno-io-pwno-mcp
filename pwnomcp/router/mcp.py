@@ -92,7 +92,7 @@ def catch_errors(tuple_on_error: bool = False):
 
 def _require_pwndbg_tools() -> PwndbgTools:
     if not pwndbg_tools:
-        raise RuntimeError("Pwndbg tools not initialized")
+        raise RuntimeError("Pwndbg tools not initialized - GDB is required for this tool")
     return pwndbg_tools
 
 

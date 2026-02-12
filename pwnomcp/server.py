@@ -57,16 +57,26 @@ def _initialize_components() -> None:
             )
             logger.info("Continuing without default workspace directory")
 
-    gdb_controller = GdbController()
+    # Check for TEST_MODE to skip GDB initialization (for testing without GDB environment)
+    test_mode = os.getenv("TEST_MODE", "").lower() == "true"
+
+    if test_mode:
+        logger.info("TEST_MODE enabled: skipping GDB initialization")
+        gdb_controller = None
+        pwndbg_tools = None
+    else:
+        gdb_controller = GdbController()
+        session_state = SessionState()
+        pwndbg_tools = PwndbgTools(gdb_controller, session_state)
+        init_result = gdb_controller.initialize()
+        logger.info("GDB initialization: %s", init_result["status"])
+
     session_state = SessionState()
-    pwndbg_tools = PwndbgTools(gdb_controller, session_state)
     subprocess_tools = SubprocessTools()
     git_tools = GitTools()
     python_tools = PythonTools()
     retdec_analyzer = RetDecAnalyzer()
 
-    init_result = gdb_controller.initialize()
-    logger.info("GDB initialization: %s", init_result["status"])
     logger.info("RetDec analyzer created (lazy initialization)")
 
     mcp_router.set_runtime_context(
